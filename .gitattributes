@@ -16,6 +16,24 @@
 /sys/audio_out.sv  text eol=lf
 /sys/emu_ports.vh  text eol=lf
 
+# Shell scripts, everywhere in the repo. They run under WSL (the only place
+# verilator exists on the Windows build box), on the MiSTer itself, and on macOS
+# for the MAME comparison. A CRLF script is not merely untidy there - it does not
+# run at all:
+#   ./check_boot.sh: /bin/bash^M: bad interpreter: No such file or directory
+# All 20 tracked *.sh blobs are ALREADY pure LF, so this pattern renormalizes
+# nothing and is churn-free. The CRLF was never in git: core.autocrlf=true adds it
+# on CHECKOUT, which is precisely what eol=lf overrides. A broad pattern is safe
+# here for exactly the reason it is unsafe for *.v / *.sv, where 30 blobs really
+# are stored CRLF and would produce whole-file diffs.
+*.sh               text eol=lf
+
+# GNU make >= 4.3 strips a trailing CR from recipe lines, so a CRLF Makefile does
+# build - but $(shell) output and variables keep the CR, and older make hands it
+# straight to the shell. All three Makefile blobs are pure LF, so pinning them is
+# churn-free on the same grounds as *.sh.
+Makefile           text eol=lf
+
 # Quartus project files. Quartus on the Windows build box rewrites these with
 # CRLF on every compile, which otherwise shows up as a whole-file diff. Pinning
 # to eol=lf makes git normalize the working tree back to LF, so the Windows

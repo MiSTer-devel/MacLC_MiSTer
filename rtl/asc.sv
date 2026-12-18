@@ -128,6 +128,59 @@ module asc(
 	wire pop_a        = pop_tick && (count_a != 0);
 	wire fifo_a_push  = (fifo_a_write || fifo_pend_v) && (count_a < 1024) && !fifo_clear;
 
+	// ------------------------------------------------------------------
+	// $806 VOLUME — the master output level (2026-12-17)
+	// ------------------------------------------------------------------
+	// Mac OS 6.0.8 and 7.1 set the speaker level ONLY through this register;
+	// ignoring it made their Sound control panel slider inert (7.5.5 hid the
+	// bug because Sound Manager 3.x scales the samples in software before
+	// they ever reach the FIFO).
+	//
+	// WHICH BITS: the ROM's own set-volume routine is the oracle, not MAME
+	// (MAME's asc_v8 ignores $806 altogether, so it cannot be A/B'd here).
+	// At $A51520 the ROM does:
+	//     andi.w #$7,d0 / move.b d0,$260.w / movea.l $cc0.w,a0
+	//     lsl.b  #$5,d0 / move.b d0,$806(a0)
+	// i.e. the 0..7 volume lands in bits 7:5 and the byte is written WHOLE,
+	// so bits 4:2 (the "internal ASC volume" of the register documentation)
+	// are left at 0 by every volume change — proof the V8 does not attenuate
+	// on them. Only [7:5] is modelled.
+	//
+	// THE LAW: measured Apple gains, not a linear ramp — MAME's
+	// PRIMETIME3_VOLUME_TABLE, which its comment records as matching $806 on
+	// real hardware. Linear would be wrong the same way it was wrong for the
+	// CD port scaling (see the volume-law note in rtl/cd_audio.sv).
+	//   step: 0     1      2       3     4      5    6     7
+	//   gain: mute  .125   .1875   .25   .375   .5   .75   1
+	//   dB:   -inf  -18.1  -14.5  -12.0  -8.5  -6.0 -2.5   0
+	// Every gain is an exact binary fraction, so Q8 (x256) is exact and 256
+	// is true unity. A FIFO sample is always a multiple of 256 (its low byte
+	// is 8'h00), so `raw * gain >> 8` never rounds — the law is lossless.
+	function [8:0] asc_vol_gain(input [2:0] v);
+		case (v)
+			3'd0: asc_vol_gain = 9'd0;
+			3'd1: asc_vol_gain = 9'd32;
+			3'd2: asc_vol_gain = 9'd48;
+			3'd3: asc_vol_gain = 9'd64;
+			3'd4: asc_vol_gain = 9'd96;
+			3'd5: asc_vol_gain = 9'd128;
+			3'd6: asc_vol_gain = 9'd192;
+			3'd7: asc_vol_gain = 9'd256;
+		endcase
+	endfunction
+
+	// Unscaled sample, held across an empty FIFO exactly as before. The gain
+	// is re-applied on EVERY pop_tick (not only when a byte is popped), so a
+	// volume change still takes effect within one sample period while the
+	// FIFO is empty — otherwise a drop to mute would leave the held sample
+	// stuck on the output as a DC offset.
+	reg signed [15:0] samp_raw;
+	wire signed [15:0] samp_next = (count_a != 0)
+	                             ? {~fifo_a_q[7], fifo_a_q[6:0], 8'h00}
+	                             : samp_raw;
+	wire        [8:0]  vol_gain    = asc_vol_gain(regs[6][7:5]);
+	wire signed [25:0] samp_scaled = samp_next * $signed({1'b0, vol_gain});
+
 	// Live FIFO A status byte ($804): bit0 = STAT_HALF_FULL_A (half-empty),
 	// bit1 = STAT_EMPTY_OR_FULL_A. Per MAME asc_v8, bit1 is set when the FIFO is
 	// EMPTY (cap==0) OR FULL (cap>=0x3ff) — the ROM FIFO POST ($A45F2C) fills the
@@ -145,19 +198,27 @@ module asc(
 			sample_div <= 0;
 			sample_l <= 0;
 			sample_r <= 0;
+			samp_raw <= 0;
 			irq <= 0;
 			for (i = 0; i < 16; i = i + 1) regs[i] <= 8'h00;
 			regs[0] <= 8'hE8; // Version (RO)
+			// VOLUME powers up at FULL so nothing is silent before software
+			// programs it (MAME makes the same choice for the variant it does
+			// model: "the power-on value hasn't been measured; full volume is
+			// a guess"). $E0 = bits 7:5 at 7 with bits 4:2 clear, which is the
+			// exact byte the ROM's own beep routine writes at $A45C96.
+			regs[6] <= 8'hE0; // VOLUME
 		end else begin
-			// Sample-rate divider + FIFO A pop (MONO: same sample to L and R).
+			// Sample-rate divider + FIFO A pop (MONO: same sample to L and R),
+			// scaled by the $806 master volume. When the FIFO is empty
+			// samp_next holds the last sample (matches MAME asc_v8); the gain
+			// is still re-applied so a volume change is never stuck.
 			if (pop_tick) begin
 				sample_div  <= 0;
 				sample_tick <= 1'b1;
-				if (count_a != 0) begin
-					sample_l <= {~fifo_a_q[7], fifo_a_q[6:0], 8'h00};
-					sample_r <= {~fifo_a_q[7], fifo_a_q[6:0], 8'h00};
-				end
-				// when empty, hold the last sample (matches MAME asc_v8)
+				samp_raw    <= samp_next;
+				sample_l    <= samp_scaled[23:8];
+				sample_r    <= samp_scaled[23:8];
 			end else begin
 				sample_div <= sample_div + 1'b1;
 			end
