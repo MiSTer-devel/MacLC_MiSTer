@@ -2189,6 +2189,7 @@ module emu
 	// JTAG audio-confirmation probe (read-only) — no SignalTap. Instance "AUD".
 	// Read live: Tools > In-System Sources and Probes Editor.
 	//   probe[15:0]  = current ASC sample (signed) driving AUDIO_L/R
+	//                  NOTE: post-$806-volume, so a muted guest reads 0 here.
 	//   probe[31:16] = sample-tick counter — advances iff the ASC is producing
 	//                  samples. If it counts on hardware but you hear nothing,
 	//                  the ASC works and the issue is downstream (sys_top/output/

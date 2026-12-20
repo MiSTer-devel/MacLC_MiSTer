@@ -88,6 +88,9 @@ V_SRC = \
 	$(RTL)/floppy.v \
 	$(RTL)/floppy_track_encoder.v \
 	$(RTL)/mfm_track_encoder.v \
+	$(RTL)/floppy_sd.v \
+	$(RTL)/floppy_track_decoder.v \
+	$(RTL)/mfm_write_decoder.v \
 	$(RTL)/scsi.v \
 	$(RTL)/cd_audio.sv \
 	$(RTL)/ncr5380.sv \
@@ -122,3 +125,34 @@ fast:
 
 clean:
 	rm -f obj_dir/*
+
+# ---------------------------------------------------------------------------
+# Unit testbenches.  `make tb TB=asc` builds and runs verilator/tb_asc.v.
+# The source list for each bench lives HERE, not in the bench's own header
+# comment: hand-copied build lines drift the moment the RTL gains a submodule,
+# which is exactly how tb_disk_swap quietly stopped building.
+# ---------------------------------------------------------------------------
+TB_FLAGS = --binary -j 0 --timing --timescale 1ns/1ps -Wno-fatal \
+           +define+SIMULATION=1 +define+USE_ASC_AUDIO=1 -I$(RTL)
+
+TB_SRC_asc          = $(RTL)/asc.sv $(RTL)/cd_audio.sv
+TB_SRC_ariel        = $(RTL)/ariel_ramdac.sv
+TB_SRC_fetch_cache  = $(RTL)/fetch_cache.sv
+TB_SRC_mfm_idcensus = $(RTL)/mfm_track_encoder.v
+TB_SRC_pds_enet     = sim_ddr3.v $(RTL)/pds/pds_enet.sv
+TB_SRC_disk_swap    = $(RTL)/floppy.v $(RTL)/mfm_track_encoder.v $(RTL)/floppy_track_encoder.v $(RTL)/floppy_sd.v
+
+TB_ALL = asc ariel fetch_cache mfm_idcensus pds_enet disk_swap
+
+.PHONY: tb tb-all
+tb:
+	@test -n "$(TB)" || { echo "usage: make tb TB=<name>   (verified: $(TB_ALL))"; exit 2; }
+	@test -n "$(TB_SRC_$(TB))" || { echo "no TB_SRC_$(TB) in Makefile"; exit 2; }
+	$V $(TB_FLAGS) -Mdir obj_tb_$(TB) -o Vtb_$(TB) --top-module tb_$(TB) tb_$(TB).v $(TB_SRC_$(TB))
+	./obj_tb_$(TB)/Vtb_$(TB)
+
+tb-all:
+	@rc=0; for t in $(TB_ALL); do \
+	  echo "=== tb_$$t ==="; \
+	  $(MAKE) --no-print-directory tb TB=$$t || rc=1; \
+	done; exit $$rc

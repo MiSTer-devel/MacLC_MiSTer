@@ -165,6 +165,10 @@ SimBlockDevice blockdevice(console);
 // and --floppy0/1 on the command line.
 std::string scsi_disk_files[2];
 std::string cdrom_file;        // --cdrom <iso> -> block-device slot 2 (SCSI ID 3 CD)
+// --rom <file> overrides the Mac LC boot ROM path. The default keeps the ROM
+// inside the repo (gitignored), but pointing at one OUTSIDE the tree is safer:
+// nothing copyrighted ever sits in a working copy that someone might commit.
+std::string rom_file_override;
 std::string floppy_disk_files[2];
 // Deferred (mid-run) floppy mount — the frame at which to START the ioctl
 // download, or -1 to download at startup like before. A real OSD mount happens
@@ -709,6 +713,7 @@ void show_help() {
 	printf("  --stop-at-frame <frame>       Exit simulation after specified frame\n");
 	printf("  -v, --verbose                 Enable verbose bring-up diagnostics\n");
 	printf("                                (overlay/FC/march/RAMCFG/bus/CPU-trace spam)\n");
+	printf("  --rom <file>                  Boot ROM (default ../releases/boot0.rom, or $MACLC_ROM)\n");
 	printf("  --scsi0 <file>                Mount SCSI-6 hard disk image (.img/.vhd/.hda)\n");
 	printf("  --scsi1 <file>                Mount SCSI-5 hard disk image\n");
 	printf("  --cdrom <file>                Mount CD-ROM image (.iso/.toast, 2048-byte sectors) on SCSI-3\n");
@@ -828,6 +833,8 @@ int main(int argc, char** argv, char** env) {
 			scsi_disk_files[0] = argv[++i];   // SCSI-6 (.img/.vhd) -> block device
 		} else if (strcmp(argv[i], "--scsi1") == 0 && i + 1 < argc) {
 			scsi_disk_files[1] = argv[++i];   // SCSI-5
+		} else if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
+			rom_file_override = argv[++i];    // boot ROM (default ../releases/boot0.rom)
 		} else if (strcmp(argv[i], "--cdrom") == 0 && i + 1 < argc) {
 			cdrom_file = argv[++i];           // CD-ROM (.iso/.toast, 2048-byte sectors) -> SCSI-3
 		} else if (strcmp(argv[i], "--floppy0") == 0 && i + 1 < argc) {
@@ -953,10 +960,28 @@ int main(int argc, char** argv, char** env) {
 		}
 	}
 
-	// Auto-load Mac LC ROM at startup
-	const char* rom_file = "../releases/boot0.rom";
+	// Auto-load Mac LC ROM at startup (--rom overrides, or $MACLC_ROM).
+	std::string rom_file = rom_file_override;
+	if (rom_file.empty()) {
+		const char* env_rom = getenv("MACLC_ROM");
+		rom_file = env_rom ? env_rom : "../releases/boot0.rom";
+	}
+	// Fail loudly: a missing ROM otherwise shows up as a silent dead boot that
+	// looks like an RTL regression.
+	{
+		FILE* rf = fopen(rom_file.c_str(), "rb");
+		if (!rf) {
+			fprintf(stderr,
+			        "FATAL: boot ROM not found: %s\n"
+			        "  Supply a 512 KB Mac LC ROM with --rom <file>, $MACLC_ROM,\n"
+			        "  or place it at releases/boot0.rom (gitignored).\n",
+			        rom_file.c_str());
+			return 1;
+		}
+		fclose(rf);
+	}
 	bus.QueueDownload(rom_file, 0, 1);  // index 0 for ROM
-	fprintf(stderr, "Machine type: Mac LC, loading ROM: %s\n", rom_file);
+	fprintf(stderr, "Machine type: Mac LC, loading ROM: %s\n", rom_file.c_str());
 
 	// Floppy images stream into SDRAM via ioctl, same as a HPS mount.
 	// MacLC uses ioctl_index 1 (F1/primary) and 2 (F2/secondary) — see

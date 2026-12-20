@@ -50,6 +50,11 @@ verilator/*.out
 verilator/*.err
 verilator/build*.log
 
+# Copyrighted ROM images — never commit. The Verilator sim loads
+# ../releases/boot0.rom by default (override with Vemu --rom <file>), so a ROM
+# lands here routinely; verilator/.gitignore already covers *.rom on its side.
+releases/*.rom
+
 # local/personal env (host IP, ssh key path) — never commit
 scripts/local.env
 # debug captures / build artifacts kept locally
